@@ -284,7 +284,7 @@ def generate_filmstrip(input_file: str, output_dir: str, filmstrip_frames_array)
     select_frames = "+".join([f"eq(n\\,{frame})" for frame in filmstrip_frames_array])
     temp_output_pattern = os.path.join(output_dir, "temp_frame-%d.jpg")
 
-    cmd = ["ffmpeg"]
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning"]
     if GPU_AVAILABLE:
         cmd += ["-hwaccel", "cuda"]
     cmd += [
@@ -297,21 +297,25 @@ def generate_filmstrip(input_file: str, output_dir: str, filmstrip_frames_array)
         temp_output_pattern,
     ]
 
-    try:
-        subprocess.call(cmd)
-        # ffmpeg outputs sequentially numbered files (e.g. temp_frame-0.jpg)
-        # the renaming process maps these to the actual frame numbers in filmstrip_frames_array (e.g. temp_frame-0.jpg -> frame-10.jpg)
-        # ffmpeg output will be 1 to n, regardless of the frames specified
-        for i, frame_number in enumerate(filmstrip_frames_array, start=0):
-            temp_frame_file = os.path.join(output_dir, f"temp_frame-{i}.jpg")
-            final_frame_file = os.path.join(output_dir, f"frame-{frame_number}.jpg")
-            # need to be renamed from 1-based ffmpeg frame output to zero-based frame handling
-            if os.path.exists(temp_frame_file):
-                os.rename(temp_frame_file, final_frame_file)
+    result = subprocess.run(cmd, capture_output=True, text=True)
 
-        print("Success: filmstrip extracted")
-    except subprocess.CalledProcessError as e:
-        print(f"Error: FFmpeg returned a non-zero exit code ({e.returncode})")
+    missing_frames = 0
+    for i, frame_number in enumerate(filmstrip_frames_array):
+        temp_frame_file = os.path.join(output_dir, f"temp_frame-{i}.jpg")
+        final_frame_file = os.path.join(output_dir, f"frame-{frame_number}.jpg")
+        if os.path.exists(temp_frame_file):
+            os.rename(temp_frame_file, final_frame_file)
+        else:
+            missing_frames += 1
+
+    if result.returncode != 0 or missing_frames:
+        raise Exception(
+            f"Filmstrip ffmpeg failed (exit code {result.returncode}, "
+            f"{missing_frames}/{len(filmstrip_frames_array)} frames missing): "
+            f"{result.stderr[-2000:].strip() or 'no ffmpeg output'}"
+        )
+
+    print("Success: filmstrip extracted")
 
 
 def get_filmstrip_array(total_frames: int) -> list[int]:
