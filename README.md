@@ -47,7 +47,7 @@ pyenv activate edream_video
 pip install -r requirements.txt
 ```
 
-### Install edream SDK
+### Install the infinidream Python API (python-api)
 
 ```bash
 git submodule init

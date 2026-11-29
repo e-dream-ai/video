@@ -9,4 +9,4 @@ requests==2.31.0
 urllib3==2.0.7
 Pillow==10.0.0
 runpod==1.7.9
-git+https://github.com/e-dream-ai/python-api.git@main#egg=edream_sdk
+git+https://github.com/e-dream-ai/python-api.git@main#egg=infinidream
