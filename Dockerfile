@@ -18,7 +18,7 @@ RUN apt-get update && \
         libfreetype6-dev \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
-RUN git clone https://git.videolan.org/git/ffmpeg/nv-codec-headers.git /tmp/nv-codec-headers && \
+RUN git clone --depth 1 --branch sdk/13.0 https://git.videolan.org/git/ffmpeg/nv-codec-headers.git /tmp/nv-codec-headers && \
     cd /tmp/nv-codec-headers && \
     make install
 
