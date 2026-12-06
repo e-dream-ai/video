@@ -23,7 +23,6 @@ Video and image ingestion service running on RunPod Serverless with GPU accelera
 
 - Python 3.12.x
 - ffmpeg
-- ImageMagick (for image WebP conversion)
 - NVIDIA GPU with NVENC support (optional, falls back to CPU)
 
 ## Run Locally
@@ -31,7 +30,7 @@ Video and image ingestion service running on RunPod Serverless with GPU accelera
 ### Install dependencies
 
 ```bash
-brew install ffmpeg imagemagick
+brew install ffmpeg
 ```
 
 ### Install pyenv-virtualenv (recommended)

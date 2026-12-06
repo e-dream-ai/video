@@ -270,6 +270,13 @@ def get_video_resolution(video_path: str):
     return None
 
 
+def _balanced_sum(terms: list[str]) -> str:
+    if len(terms) == 1:
+        return terms[0]
+    mid = len(terms) // 2
+    return f"({_balanced_sum(terms[:mid])}+{_balanced_sum(terms[mid:])})"
+
+
 def generate_filmstrip(input_file: str, output_dir: str, filmstrip_frames_array):
     """
     Generates video filmstrip with optimized frame sizes.
@@ -281,7 +288,7 @@ def generate_filmstrip(input_file: str, output_dir: str, filmstrip_frames_array)
         os.makedirs(output_dir)
 
     # filter string for selecting frames to capture
-    select_frames = "+".join([f"eq(n\\,{frame})" for frame in filmstrip_frames_array])
+    select_frames = _balanced_sum([f"eq(n\\,{frame})" for frame in filmstrip_frames_array])
     temp_output_pattern = os.path.join(output_dir, "temp_frame-%d.jpg")
 
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning"]
