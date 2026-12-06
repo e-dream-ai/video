@@ -1,7 +1,9 @@
 import os
-import subprocess
+import warnings
+from typing import TypedDict
 
-from PIL import Image
+from PIL import Image, ImageOps, ImageSequence, UnidentifiedImageError
+from pillow_heif import register_heif_opener
 
 from clients.edream import edream_client
 from edream_sdk.types.dream_types import DreamFileType, DreamMediaType
@@ -13,47 +15,75 @@ from .file_utils import (
     remove_process_directory,
 )
 
+ALLOWED_IMAGE_FORMATS = ("JPEG", "PNG", "GIF", "BMP", "WEBP", "TIFF", "ICO", "HEIF")
+ANIMATED_IMAGE_FORMATS = frozenset({"GIF", "WEBP", "PNG"})
+MAX_IMAGE_PIXELS = 128_000_000
+WEBP_QUALITY = 90
+WEBP_METHOD = 6
 
-def convert_image_to_webp(input_file: str, output_file: str) -> str:
-    """Convert an image to WebP with quality-oriented ImageMagick settings."""
+register_heif_opener()
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+warnings.simplefilter("error", Image.DecompressionBombWarning)
+
+
+class ImageConversionError(Exception):
+    pass
+
+
+class AnimationOptions(TypedDict, total=False):
+    save_all: bool
+    duration: list[int]
+    loop: int
+
+
+def _is_animated(image: Image.Image) -> bool:
+    return image.format in ANIMATED_IMAGE_FORMATS and bool(
+        getattr(image, "is_animated", False)
+    )
+
+
+def _get_animation_options(image: Image.Image) -> AnimationOptions:
+    durations: list[int] = []
+    for frame in ImageSequence.Iterator(image):
+        frame.load()
+        durations.append(int(frame.info.get("duration", 0)))
+    image.seek(0)
+
+    return {
+        "save_all": True,
+        "duration": durations,
+        "loop": int(image.info.get("loop", 1)),
+    }
+
+
+def convert_image_to_webp(input_file: str, output_file: str) -> tuple[int, int]:
+    """Convert an image to WebP and return its `(width, height)` in pixels."""
     try:
-        subprocess.run(
-            [
-                "convert",
-                input_file,
-                "-quality",
-                "90",
-                "-define",
-                "webp:method=6",
+        with Image.open(input_file, formats=ALLOWED_IMAGE_FORMATS) as source:
+            if _is_animated(source):
+                image: Image.Image = source
+                animation = _get_animation_options(source)
+            else:
+                image = ImageOps.exif_transpose(source)
+                animation = AnimationOptions()
+
+            image.save(
                 output_file,
-            ],
-            check=True,
-            capture_output=True,
-        )
-
-        if not os.path.exists(output_file):
-            raise Exception(
-                "ImageMagick conversion failed - output file not created: "
-                f"{output_file}"
+                format="WEBP",
+                quality=WEBP_QUALITY,
+                method=WEBP_METHOD,
+                icc_profile=source.info.get("icc_profile"),
+                **animation,
             )
-
-        return output_file
-    except subprocess.CalledProcessError as e:
-        raise Exception(f"ImageMagick conversion failed: {e.stderr.decode()}")
-    except FileNotFoundError:
-        raise Exception(
-            "ImageMagick 'convert' command not found. Please install ImageMagick."
-        )
-
-
-def get_image_resolution(image_path: str) -> tuple[int, int] | None:
-    """Return image resolution as `(width, height)` in pixels."""
-    try:
-        with Image.open(image_path) as img:
-            return img.size
-    except Exception as e:
-        print(f"Failed to get image resolution: {e}")
-        return None
+            return image.size
+    except (
+        UnidentifiedImageError,
+        Image.DecompressionBombError,
+        Image.DecompressionBombWarning,
+    ) as exc:
+        raise ImageConversionError(f"Unsupported image: {exc}") from exc
+    except (OSError, ValueError, SyntaxError) as exc:
+        raise ImageConversionError(f"Image conversion failed: {exc}") from exc
 
 
 def calculate_md5(file_path: str) -> str:
@@ -103,15 +133,10 @@ def process_image(dream_uuid: str, extension: str) -> dict:
         print(f"Download failed: {exc}")
         raise
 
-    image_resolution = get_image_resolution(input_file_path)
-    processed_media_width = None
-    processed_media_height = None
-
-    if image_resolution is not None:
-        processed_media_width, processed_media_height = image_resolution
-
     print(f"Converting image to WebP: {input_file_path} -> {output_file_path}")
-    convert_image_to_webp(input_file_path, output_file_path)
+    processed_media_width, processed_media_height = convert_image_to_webp(
+        input_file_path, output_file_path
+    )
 
     md5 = calculate_md5(output_file_path)
 

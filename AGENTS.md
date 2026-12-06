@@ -9,8 +9,8 @@ RunPod-based video and image ingestion service with GPU acceleration. Transcodes
 - **Language:** Python 3.12
 - **Container Base:** nvidia/cuda:12.8.0-cudnn-devel-ubuntu22.04
 - **Framework:** RunPod SDK
-- **Tools:** FFmpeg (with CUDA/NVENC), ImageMagick
-- **Dependencies:** runpod, requests, python-dotenv, edream_sdk, Pillow, boto3
+- **Tools:** FFmpeg (with CUDA/NVENC)
+- **Dependencies:** runpod, requests, python-dotenv, edream_sdk, Pillow, pillow-heif, boto3
 
 ## Project Structure
 
