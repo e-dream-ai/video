@@ -38,7 +38,6 @@ ALLOWED_IMAGE_TYPES = frozenset(
         "bmp",
         "webp",
         "tiff",
-        "svg",
         "ico",
         "heif",
         "heic",
