@@ -6,7 +6,7 @@ from PIL import Image, ImageOps, ImageSequence, UnidentifiedImageError
 from pillow_heif import register_heif_opener
 
 from clients.edream import edream_client
-from edream_sdk.types.dream_types import DreamFileType, DreamMediaType
+from infinidream.types.dream_types import DreamFileType, DreamMediaType
 
 from .file_utils import (
     create_process_directory,

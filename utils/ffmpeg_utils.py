@@ -5,19 +5,28 @@ import hashlib
 from fractions import Fraction
 
 
-def _check_nvenc_available() -> bool:
-    """Check if NVIDIA NVENC hardware encoder is available."""
+def _check_gpu_works() -> bool:
+    """
+    Encode a few frames on the GPU. Some RunPod workers start without a usable GPU
+    (issue #71), and ffmpeg lists hevc_nvenc even then, so only a real encode can tell.
+    """
+    cmd = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error",
+        "-f", "lavfi", "-i", "color=size=640x360:rate=30",
+        "-frames:v", "5", "-pix_fmt", "yuv420p", "-c:v", "hevc_nvenc", "-f", "null", "-",
+    ]
     try:
-        result = subprocess.run(
-            ["ffmpeg", "-hide_banner", "-encoders"],
-            capture_output=True, text=True, timeout=10
-        )
-        return "hevc_nvenc" in result.stdout
-    except Exception:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    except Exception as e:
+        print(f"GPU check failed: {e}")
         return False
+    if result.returncode != 0:
+        print(f"GPU check failed (exit code {result.returncode}): {result.stderr[-1000:].strip()}")
+        return False
+    return True
 
 
-GPU_AVAILABLE = _check_nvenc_available()
+GPU_AVAILABLE = _check_gpu_works()
 print(f"GPU NVENC available: {GPU_AVAILABLE}")
 
 
@@ -34,6 +43,9 @@ def _calculate_md5(file_path: str) -> str:
 # structure whichever encoder made it (issue #61): bt709 color tags (from the NVENC
 # fixes for #57), a keyframe every 60 frames, no B-frames, and one reference frame.
 # Only the encoder and its rate control differ. The timing is set in _convert_command.
+# B-frames are off because they caused problems in the client's decoder.
+# Both encoders drop some of the -color_* tags when the input has none, so
+# hevc_metadata writes bt709 (1) into the encoded stream as well.
 _COMMON_OUTPUT_ARGS = [
     "-an",
     "-s", "1920x1080",
@@ -41,6 +53,7 @@ _COMMON_OUTPUT_ARGS = [
     "-color_primaries", "bt709",
     "-color_trc", "bt709",
     "-colorspace", "bt709",
+    "-bsf:v", "hevc_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1",
     "-tag:v", "hvc1",
     "-g", "60",
     "-bf", "0",
@@ -49,13 +62,7 @@ _COMMON_OUTPUT_ARGS = [
 ]
 
 _GPU_ENCODER_ARGS = ["-c:v", "hevc_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "26", "-b:v", "0"]
-# libx265 ignores -color_primaries and -color_trc when the input frames are untagged
-# (only -colorspace got through in testing with ffmpeg 7.1), so pass all three to x265
-# directly as well.
-_CPU_ENCODER_ARGS = [
-    "-c:v", "libx265", "-crf", "24",
-    "-x265-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709",
-]
+_CPU_ENCODER_ARGS = ["-c:v", "libx265", "-crf", "24"]
 
 
 # 23.976, 29.97, 59.94 and 119.88 fps
@@ -142,7 +149,7 @@ def convert_video(input_file: str, output_file: str) -> str | None:
         print(f"Starting GPU-accelerated video conversion: {input_file}")
     else:
         cmd = _convert_command(input_file, output_file, gpu=False, rate=rate)
-        print(f"Starting CPU video conversion (no GPU detected): {input_file}")
+        print(f"Starting CPU video conversion (no working GPU): {input_file}")
 
     try:
         process = subprocess.Popen(

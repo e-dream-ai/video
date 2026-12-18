@@ -2,7 +2,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 
 from clients.edream import edream_client
-from edream_sdk.types.dream_types import DreamFileType, DreamMediaType
+from infinidream.types.dream_types import DreamFileType, DreamMediaType
 
 from .ffmpeg_utils import (
     convert_video,
