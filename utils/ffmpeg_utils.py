@@ -2,6 +2,7 @@ import os
 import subprocess
 import sys
 import hashlib
+from fractions import Fraction
 
 
 def _check_nvenc_available() -> bool:
@@ -29,49 +30,118 @@ def _calculate_md5(file_path: str) -> str:
     return hash_md5.hexdigest()
 
 
+# Output settings shared by the GPU and CPU encoders, so every dream has the same
+# structure whichever encoder made it (issue #61): bt709 color tags (from the NVENC
+# fixes for #57), a keyframe every 60 frames, no B-frames, and one reference frame.
+# Only the encoder and its rate control differ. The timing is set in _convert_command.
+_COMMON_OUTPUT_ARGS = [
+    "-an",
+    "-s", "1920x1080",
+    "-pix_fmt", "yuv420p",
+    "-color_primaries", "bt709",
+    "-color_trc", "bt709",
+    "-colorspace", "bt709",
+    "-tag:v", "hvc1",
+    "-g", "60",
+    "-bf", "0",
+    "-refs", "1",
+    "-fps_mode", "passthrough",
+]
+
+_GPU_ENCODER_ARGS = ["-c:v", "hevc_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "26", "-b:v", "0"]
+# libx265 ignores -color_primaries and -color_trc when the input frames are untagged
+# (only -colorspace got through in testing with ffmpeg 7.1), so pass all three to x265
+# directly as well.
+_CPU_ENCODER_ARGS = [
+    "-c:v", "libx265", "-crf", "24",
+    "-x265-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709",
+]
+
+
+# 23.976, 29.97, 59.94 and 119.88 fps
+_NTSC_RATES = [Fraction(n * 1000, 1001) for n in (24, 30, 60, 120)]
+
+
+def _snap_frame_rate(fps: float) -> Fraction:
+    """Rounds a measured frame rate to an NTSC rate if it is one, otherwise to a whole number."""
+    for rate in _NTSC_RATES:
+        # NTSC rates are 0.1% below a whole number, so this has to be tighter than half that
+        if abs(fps / float(rate) - 1) < 0.0004:
+            return rate
+    return Fraction(max(1, round(fps)))
+
+
+def _measure_frame_rate(video_path: str) -> float | None:
+    """
+    Average frame rate from the frames' own timestamps. The rates stored in the file can't
+    be used: r_frame_rate is a guess that is wrong for uneven timing, and for webm/mkv
+    avg_frame_rate is an estimate from the first few frames. avg_frame_rate is only the
+    fallback for files where some timestamps are missing, such as avi with B-frames.
+    """
+    def probe(entries: str) -> list[str]:
+        cmd = [
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", entries, "-of", "csv=p=0", video_path,
+        ]
+        return subprocess.run(cmd, capture_output=True, text=True).stdout.split()
+
+    times = []
+    for line in probe("packet=pts_time,flags"):
+        pts, flags = line.split(",")[:2]
+        if pts == "N/A":
+            times = []
+            break
+        # D marks packets that are decoded but not shown
+        if "D" not in flags:
+            times.append(float(pts))
+    if len(times) > 1 and max(times) > min(times):
+        return (len(times) - 1) / (max(times) - min(times))
+
+    for value in probe("stream=avg_frame_rate"):
+        num, _, denom = value.strip(",").partition("/")
+        if num.isdigit() and denom.isdigit() and int(num) and int(denom):
+            return int(num) / int(denom)
+    return None
+
+
+def _convert_command(
+    input_file: str, output_file: str, gpu: bool, rate: Fraction | None
+) -> list[str]:
+    """
+    Builds the ffmpeg command for convert_video with the GPU (NVENC) or CPU (libx265) encoder.
+    Every input frame is kept, and they are spaced evenly at the given rate (issue #44).
+    If rate is None the input's timing is kept.
+    """
+    cmd = ["ffmpeg"]
+    if gpu:
+        cmd += ["-hwaccel", "cuda"]
+    if rate is not None:
+        # before -i, this replaces the input's timestamps instead of repeating or dropping frames
+        cmd += ["-r", str(rate)]
+    cmd += ["-i", input_file]
+    cmd += _GPU_ENCODER_ARGS if gpu else _CPU_ENCODER_ARGS
+    cmd += _COMMON_OUTPUT_ARGS
+    if rate is not None:
+        # a multiple of the rate, so every frame lasts exactly the same number of ticks
+        cmd += ["-video_track_timescale", str(rate.numerator * (1000 if rate.denominator == 1 else 1))]
+    cmd += ["-y", output_file]
+    return cmd
+
+
 def convert_video(input_file: str, output_file: str) -> str | None:
     """
     Executes video ingestion with GPU acceleration (NVENC) if available,
     falls back to CPU encoding otherwise.
     """
+    measured_fps = _measure_frame_rate(input_file)
+    rate = _snap_frame_rate(measured_fps) if measured_fps else None
+    print(f"Measured {measured_fps} fps, using {rate or 'the timing in the file'}")
+
     if GPU_AVAILABLE:
-        cmd = [
-            "ffmpeg",
-            "-hwaccel", "cuda",
-            "-i", input_file,
-            "-an",
-            "-s", "1920x1080",
-            "-c:v", "hevc_nvenc",
-            "-preset", "p5",
-            "-rc", "vbr",
-            "-cq", "26",
-            "-b:v", "0",
-            "-pix_fmt", "yuv420p",
-            "-color_primaries", "bt709",
-            "-color_trc", "bt709",
-            "-colorspace", "bt709",
-            "-tag:v", "hvc1",
-            "-video_track_timescale", "12288",
-            "-g", "60",
-            "-bf", "0",
-            "-refs", "1",
-            "-fps_mode", "passthrough",
-            "-y", output_file,
-        ]
+        cmd = _convert_command(input_file, output_file, gpu=True, rate=rate)
         print(f"Starting GPU-accelerated video conversion: {input_file}")
     else:
-        cmd = [
-            "ffmpeg",
-            "-i", input_file,
-            "-an",
-            "-s", "1920x1080",
-            "-c:v", "libx265",
-            "-crf", "24",
-            "-pix_fmt", "yuv420p",
-            "-tag:v", "hvc1",
-            "-fps_mode", "passthrough",
-            "-y", output_file,
-        ]
+        cmd = _convert_command(input_file, output_file, gpu=False, rate=rate)
         print(f"Starting CPU video conversion (no GPU detected): {input_file}")
 
     try:
@@ -82,18 +152,7 @@ def convert_video(input_file: str, output_file: str) -> str | None:
 
         if process.returncode != 0 and GPU_AVAILABLE:
             print(f"GPU encoding failed (exit code {process.returncode}), falling back to CPU. Error: {stderr[-1000:] if stderr else 'unknown error'}")
-            cmd = [
-                "ffmpeg",
-                "-i", input_file,
-                "-an",
-                "-s", "1920x1080",
-                "-c:v", "libx265",
-                "-crf", "24",
-                "-pix_fmt", "yuv420p",
-                "-tag:v", "hvc1",
-                "-fps_mode", "passthrough",
-                "-y", output_file,
-            ]
+            cmd = _convert_command(input_file, output_file, gpu=False, rate=rate)
             process = subprocess.Popen(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
             )
