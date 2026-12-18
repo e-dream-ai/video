@@ -4,6 +4,7 @@ from uuid import UUID
 
 import runpod
 
+from utils.ffmpeg_utils import GPU_AVAILABLE
 from utils.process_filmstrip import run_video_filmstrip
 from utils.process_image import run_image_ingestion
 from utils.process_md5 import run_video_md5
@@ -146,4 +147,9 @@ def handler(event: Mapping[str, Any]) -> dict[str, str]:
     return {"status": "success", "type": job_type, "dream_uuid": dream_uuid}
 
 
-runpod.serverless.start({"handler": handler})
+if not GPU_AVAILABLE:
+    print("No working GPU: will use the CPU for one job, then ask RunPod to replace this worker")
+
+# Set here rather than returned by the handler: in runpod 1.7.9 a worker that returns
+# refresh_worker can take another job before it is stopped, and that job is lost.
+runpod.serverless.start({"handler": handler, "refresh_worker": not GPU_AVAILABLE})
