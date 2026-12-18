@@ -69,6 +69,26 @@ python handler.py --test_input test_input.json
 
 Edit `test_input.json` with a real `dream_uuid` to test.
 
+## GPU fix for multi-GPU hosts
+
+NVIDIA drivers 570 and newer report every GPU on the host to a container that was given only one. NVENC and NVDEC then try to open a GPU the container doesn't have and fail, while CUDA and `nvidia-smi` keep working (issue #71). The errors are:
+
+```
+OpenEncodeSessionEx failed: unsupported device (2): (no details)
+cuvidGetDecoderCaps(&caps) failed -> CUDA_ERROR_NO_DEVICE: no CUDA-capable device is detected
+```
+
+The image works around this with [nvcodec-container-fix](https://github.com/Lixsp11/nvcodec-container-fix), a small library loaded through `LD_PRELOAD` that removes the GPUs the container doesn't have from the driver's answer. The Dockerfile builds it from a pinned commit and runs its unit tests.
+
+Set these on the RunPod endpoint to control it without a rebuild:
+
+| Variable                          | Effect                                         |
+| --------------------------------- | ---------------------------------------------- |
+| `NVCODEC_CONTAINER_FIX_DISABLE=1` | Turn the fix off                               |
+| `NVCODEC_CONTAINER_FIX_DEBUG=1`   | Log every change the fix makes to the GPU list |
+
+To update the library, review the new commit and change `NVCODEC_CONTAINER_FIX_COMMIT` in the Dockerfile. Remove it once RunPod's hosts run a driver without the bug.
+
 ## Docker
 
 ### Build

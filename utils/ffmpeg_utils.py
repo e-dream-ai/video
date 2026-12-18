@@ -5,6 +5,40 @@ import hashlib
 from fractions import Fraction
 
 
+def _log_gpu_details(failed: bool) -> None:
+    """
+    Log the GPU and driver, and if the GPU check failed, what a container needs to use
+    them: device files and their permissions, driver libraries, and related settings.
+    """
+    commands = [
+        "nvidia-smi --query-gpu=name,driver_version,uuid,pstate,memory.used --format=csv,noheader",
+    ]
+    if failed:
+        commands += [
+            "nvidia-smi | head -5",
+            "id",
+            "ls -l /dev/nvidia*",
+            "ldconfig -p | grep -E 'libcuda\\.|nvidia-encode|nvcuvid'",
+            "grep nvidia /proc/devices",
+        ]
+        # named one by one so that no keys end up in the log
+        for name in (
+            "NVIDIA_VISIBLE_DEVICES", "NVIDIA_DRIVER_CAPABILITIES", "CUDA_VISIBLE_DEVICES",
+            "LD_LIBRARY_PATH", "RUNPOD_POD_ID", "RUNPOD_DC_ID", "RUNPOD_GPU_COUNT",
+        ):
+            print(f"GPU details: {name}={os.environ.get(name)}")
+    for command in commands:
+        try:
+            result = subprocess.run(
+                command, shell=True, capture_output=True, text=True, timeout=15
+            )
+            output = (result.stdout + result.stderr).strip()
+        except Exception as e:
+            output = str(e)
+        for line in output.splitlines() or ["(no output)"]:
+            print(f"GPU details: {command.split()[0]}: {line}")
+
+
 def _check_gpu_works() -> bool:
     """
     Encode a few frames on the GPU. Some RunPod workers start without a usable GPU
@@ -28,6 +62,7 @@ def _check_gpu_works() -> bool:
 
 GPU_AVAILABLE = _check_gpu_works()
 print(f"GPU NVENC available: {GPU_AVAILABLE}")
+_log_gpu_details(failed=not GPU_AVAILABLE)
 
 
 def _calculate_md5(file_path: str) -> str:
